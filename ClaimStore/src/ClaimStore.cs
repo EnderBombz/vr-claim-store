@@ -18,7 +18,10 @@ namespace ClaimStore.src
         private int BlocksPerUnit = 5000;
         private int PricePerUnit = 3;
         private int PriceByArea = 20;
+        private const string RequiredPrivilege = "areamodify";
         private ICoreServerAPI serverApi;
+        private IServerNetworkChannel channel;
+        private readonly HashSet<string> playersWithWindow = new HashSet<string>();
 
         public override void StartServerSide(ICoreServerAPI api)
         {
@@ -32,11 +35,27 @@ namespace ClaimStore.src
             PriceByArea = config.PriceByArea;
             api.StoreModConfig(config, "config.json");
 
+            channel = api.Network.RegisterChannel(StoreRules.ChannelName)
+                .RegisterMessageType<StoreStateRequest>()
+                .RegisterMessageType<StoreBuyRequest>()
+                .RegisterMessageType<StoreState>()
+                .RegisterMessageType<StoreOpenWindow>()
+                .SetMessageHandler<StoreStateRequest>(OnStateRequest)
+                .SetMessageHandler<StoreBuyRequest>(OnBuyRequest);
+            api.Event.PlayerDisconnect += player => playersWithWindow.Remove(player.PlayerUID);
+
             api.ChatCommands
                 .Create("claimstore")
-                .WithDescription("💰 ClaimStore Mod Commands 💰")
+                .WithDescription(Lang.Get("claimstore:command-description"))
                 .RequiresPlayer()
-                .RequiresPrivilege("areamodify")
+                .RequiresPrivilege(RequiredPrivilege)
+                .HandleWith(OnOpenCommand)
+
+                // ====== SUBCOMANDO OPEN ======
+                .BeginSubCommand("open")
+                    .WithDescription(Lang.Get("claimstore:hotkey"))
+                    .HandleWith(OnOpenCommand)
+                .EndSubCommand()
 
                 // ====== SUBCOMANDO CLAIM ======
                 .BeginSubCommand("claim")
@@ -77,6 +96,17 @@ namespace ClaimStore.src
                 .EndSubCommand();
         }
 
+        // ==== JANELA ====
+        private TextCommandResult OnOpenCommand(TextCommandCallingArgs args)
+        {
+            IServerPlayer player = args.Caller.Player as IServerPlayer;
+            if (!playersWithWindow.Contains(player.PlayerUID))
+                return TextCommandResult.Error(Text(player, "error-no-window"));
+
+            channel.SendPacket(new StoreOpenWindow(), player);
+            return TextCommandResult.Success();
+        }
+
         // ==== CLAIM ====
         private TextCommandResult OnStatsClaimCommand(TextCommandCallingArgs args)
         {
@@ -95,27 +125,7 @@ namespace ClaimStore.src
 
         private TextCommandResult OnBuyClaimCommand(TextCommandCallingArgs args)
         {
-            IServerPlayer player = args.Caller.Player as IServerPlayer;
-            int quantidade = (int)args[0];
-            if (quantidade <= 0)
-                return TextCommandResult.Error("A quantidade deve ser maior que zero.");
-            if ((long)player.ServerData.ExtraLandClaimAllowance + quantidade > int.MaxValue)
-                return TextCommandResult.Error("Quantidade grande demais.");
-
-            long engrenagensNecessarias = (long)Math.Ceiling((quantidade / (double)BlocksPerUnit) * PricePerUnit);
-
-            if (!TrySpendGears(player, engrenagensNecessarias))
-                return TextCommandResult.Error($"Você precisa de {engrenagensNecessarias} engrenagens.");
-
-            int oldValue = player.ServerData.ExtraLandClaimAllowance;
-            player.ServerData.ExtraLandClaimAllowance += quantidade;
-            PlayPurchaseSound(player);
-
-            player.SendMessage(GlobalConstants.GeneralChatGroup,
-                $"Você comprou {quantidade} blocos de claim. Antes: {oldValue} → Agora: {player.ServerData.ExtraLandClaimAllowance}",
-                EnumChatType.CommandSuccess);
-
-            return TextCommandResult.Success("Compra realizada.");
+            return BuyFromCommand(args, StoreItem.ClaimBlocks);
         }
 
         // ==== AREA ====
@@ -133,77 +143,113 @@ namespace ClaimStore.src
 
         private TextCommandResult OnBuyAreaCommand(TextCommandCallingArgs args)
         {
+            return BuyFromCommand(args, StoreItem.ClaimAreas);
+        }
+
+        // ==== COMPRA (comandos e janela) ====
+        private TextCommandResult BuyFromCommand(TextCommandCallingArgs args, StoreItem item)
+        {
             IServerPlayer player = args.Caller.Player as IServerPlayer;
-            int quantidade = (int)args[0];
+            bool success = TryBuy(player, item, (int)args[0], null, out string message);
+            return success ? TextCommandResult.Success(message) : TextCommandResult.Error(message);
+        }
+
+        private bool TryBuy(IServerPlayer player, StoreItem item, int quantidade, long? expectedCost, out string message)
+        {
+            bool blocks = item == StoreItem.ClaimBlocks;
+            int oldValue = blocks ? player.ServerData.ExtraLandClaimAllowance : player.ServerData.ExtraLandClaimAreas;
+
             if (quantidade <= 0)
-                return TextCommandResult.Error("A quantidade deve ser maior que zero.");
-            if ((long)player.ServerData.ExtraLandClaimAreas + quantidade > int.MaxValue)
-                return TextCommandResult.Error("Quantidade grande demais.");
+            {
+                message = Text(player, "error-not-positive");
+                return false;
+            }
+            if ((long)oldValue + quantidade > int.MaxValue)
+            {
+                message = Text(player, "error-too-large");
+                return false;
+            }
 
-            long engrenagensNecessarias = (long)quantidade * PriceByArea;
+            long cost = blocks
+                ? StoreRules.BlocksCost(quantidade, BlocksPerUnit, PricePerUnit)
+                : StoreRules.AreasCost(quantidade, PriceByArea);
 
-            if (!TrySpendGears(player, engrenagensNecessarias))
-                return TextCommandResult.Error($"Você precisa de {engrenagensNecessarias} engrenagens.");
+            if (expectedCost != null && expectedCost != cost)
+            {
+                message = Text(player, "error-price-changed");
+                return false;
+            }
+            if (!TrySpendGears(player, cost))
+            {
+                message = Text(player, "error-not-enough", cost);
+                return false;
+            }
 
-            int oldValue = player.ServerData.ExtraLandClaimAreas;
-            player.ServerData.ExtraLandClaimAreas += quantidade;
+            int newValue = oldValue + quantidade;
+            if (blocks) player.ServerData.ExtraLandClaimAllowance = newValue;
+            else player.ServerData.ExtraLandClaimAreas = newValue;
+
             PlayPurchaseSound(player);
+            message = Text(player, blocks ? "bought-blocks" : "bought-areas", quantidade, cost);
+            return true;
+        }
 
-            player.SendMessage(GlobalConstants.GeneralChatGroup,
-                $"Você comprou {quantidade} áreas de claim. Antes: {oldValue} → Agora: {player.ServerData.ExtraLandClaimAreas}",
-                EnumChatType.CommandSuccess);
+        private static string Text(IServerPlayer player, string key, params object[] args)
+        {
+            // GetL lança exceção se o idioma não estiver carregado no servidor
+            string language = player.LanguageCode;
+            if (language == null || !Lang.AvailableLanguages.ContainsKey(language)) language = Lang.DefaultLocale;
+            return Lang.GetL(language, "claimstore:" + key, args);
+        }
 
-            return TextCommandResult.Success("Compra de área realizada.");
+        // ==== REDE ====
+        private void OnStateRequest(IServerPlayer player, StoreStateRequest request)
+        {
+            playersWithWindow.Add(player.PlayerUID);
+            SendState(player, null, true);
+        }
+
+        private void OnBuyRequest(IServerPlayer player, StoreBuyRequest request)
+        {
+            string message;
+            bool success = false;
+            if (!player.HasPrivilege(RequiredPrivilege)) message = Text(player, "error-no-privilege");
+            else if (!Enum.IsDefined(request.Item)) return;
+            else success = TryBuy(player, request.Item, request.Quantity, request.ExpectedCost, out message);
+
+            SendState(player, message, success);
+        }
+
+        private void SendState(IServerPlayer player, string message, bool success)
+        {
+            channel.SendPacket(new StoreState
+            {
+                BlocksPerUnit = BlocksPerUnit,
+                PricePerUnit = PricePerUnit,
+                PriceByArea = PriceByArea,
+                TotalBlocks = (long)player.Role.LandClaimAllowance + player.ServerData.ExtraLandClaimAllowance,
+                TotalAreas = (long)player.Role.LandClaimMaxAreas + player.ServerData.ExtraLandClaimAreas,
+                Message = message,
+                Success = success
+            }, player);
         }
 
         // ==== AUXILIARES ====
         private bool TrySpendGears(IServerPlayer player, long amount)
         {
-            int gears = CountGears(player);
-            if (gears < amount) return false;
+            if (StoreRules.CountGears(player) < amount) return false;
             return RemoveGears(player, (int)amount);
-        }
-
-        private int CountGears(IServerPlayer player)
-        {
-            var inventories = new List<IInventory> {
-                player.InventoryManager.GetOwnInventory(GlobalConstants.characterInvClassName),
-                player.InventoryManager.GetOwnInventory(GlobalConstants.hotBarInvClassName),
-                player.InventoryManager.GetOwnInventory(GlobalConstants.backpackInvClassName)
-            };
-            int total = 0;
-            foreach (var inv in inventories) total += CountGearsInInventory(inv);
-            return total;
-        }
-
-        private int CountGearsInInventory(IInventory inv)
-        {
-            int count = 0;
-            for (int i = 0; i < inv.Count; i++)
-            {
-                var slot = inv[i];
-                if (slot?.Itemstack != null && slot.Itemstack.Collectible.Code.Equals(new AssetLocation("gear-rusty")))
-                    count += slot.Itemstack.StackSize;
-            }
-            return count;
         }
 
         private bool RemoveGears(IServerPlayer player, int amount)
         {
-            var inventories = new List<IInventory>
-            {
-                player.InventoryManager.GetOwnInventory(GlobalConstants.characterInvClassName),
-                player.InventoryManager.GetOwnInventory(GlobalConstants.hotBarInvClassName),
-                player.InventoryManager.GetOwnInventory(GlobalConstants.backpackInvClassName)
-            };
             int remaining = amount;
-            foreach (var inv in inventories)
+            foreach (var inv in StoreRules.GearInventories(player))
             {
-                if (inv == null) continue;
                 for (int i = 0; i < inv.Count && remaining > 0; i++)
                 {
                     var slot = inv[i];
-                    if (slot?.Itemstack != null && slot.Itemstack.Collectible.Code.Equals(new AssetLocation("gear-rusty")))
+                    if (StoreRules.IsGear(slot))
                     {
                         int toRemove = Math.Min(slot.Itemstack.StackSize, remaining);
                         slot.Itemstack.StackSize -= toRemove;

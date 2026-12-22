@@ -6,9 +6,11 @@
     "EnderBombz"
   ],
   "description": "Expand your claim using gears!",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "dependencies": {
     "game": "1.22.0"
   },
-  "side": "Server"
+  "side": "Universal",
+  "requiredOnClient": false,
+  "requiredOnServer": false
 }
