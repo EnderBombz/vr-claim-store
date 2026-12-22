@@ -1,8 +1,13 @@
 # Changelog
 
+## 2.2.1
+
+- `/claimstore` (or `/claimstore open`) now opens the store window and is described in `/help`.
+- Players without the mod installed get a message explaining how to use the window or the purchase commands.
+
 ## 2.2.0
 
-- New store window: type `/claimstore` or press Ctrl+L (rebindable) to buy claim blocks and areas without commands.
+- New store window: press Ctrl+L (rebindable) or type `.claimstore` to buy claim blocks and areas without commands.
 - Shows your rusty gears, current limits, prices and the total cost before you buy.
 - "Max" button picks the largest amount you can afford.
 - The window is optional: players without the mod can still join and use the `/claimstore` commands.
