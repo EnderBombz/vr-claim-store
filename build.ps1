@@ -1,2 +1,2 @@
-dotnet run --project ZZCakeBuild/CakeBuild.csproj -- $args
-exit $LASTEXITCODE;
+dotnet build "$PSScriptRoot/ClaimStore/ClaimStore.csproj" -c Release $args
+exit $LASTEXITCODE

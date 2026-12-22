@@ -97,7 +97,12 @@ namespace ClaimStore.src
         {
             IServerPlayer player = args.Caller.Player as IServerPlayer;
             int quantidade = (int)args[0];
-            int engrenagensNecessarias = (int)Math.Ceiling((quantidade / (double)BlocksPerUnit) * PricePerUnit);
+            if (quantidade <= 0)
+                return TextCommandResult.Error("A quantidade deve ser maior que zero.");
+            if ((long)player.ServerData.ExtraLandClaimAllowance + quantidade > int.MaxValue)
+                return TextCommandResult.Error("Quantidade grande demais.");
+
+            long engrenagensNecessarias = (long)Math.Ceiling((quantidade / (double)BlocksPerUnit) * PricePerUnit);
 
             if (!TrySpendGears(player, engrenagensNecessarias))
                 return TextCommandResult.Error($"Você precisa de {engrenagensNecessarias} engrenagens.");
@@ -130,7 +135,12 @@ namespace ClaimStore.src
         {
             IServerPlayer player = args.Caller.Player as IServerPlayer;
             int quantidade = (int)args[0];
-            int engrenagensNecessarias = quantidade * PriceByArea;
+            if (quantidade <= 0)
+                return TextCommandResult.Error("A quantidade deve ser maior que zero.");
+            if ((long)player.ServerData.ExtraLandClaimAreas + quantidade > int.MaxValue)
+                return TextCommandResult.Error("Quantidade grande demais.");
+
+            long engrenagensNecessarias = (long)quantidade * PriceByArea;
 
             if (!TrySpendGears(player, engrenagensNecessarias))
                 return TextCommandResult.Error($"Você precisa de {engrenagensNecessarias} engrenagens.");
@@ -147,11 +157,11 @@ namespace ClaimStore.src
         }
 
         // ==== AUXILIARES ====
-        private bool TrySpendGears(IServerPlayer player, int amount)
+        private bool TrySpendGears(IServerPlayer player, long amount)
         {
             int gears = CountGears(player);
             if (gears < amount) return false;
-            return RemoveGears(player, amount);
+            return RemoveGears(player, (int)amount);
         }
 
         private int CountGears(IServerPlayer player)

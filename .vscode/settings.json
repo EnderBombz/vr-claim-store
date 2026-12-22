@@ -1,0 +1,11 @@
+{
+  "dotnet.defaultSolution": "ClaimStore.sln",
+  "files.exclude": {
+    "**/bin": true,
+    "**/obj": true
+  },
+  "[csharp]": {
+    "editor.defaultFormatter": "ms-dotnettools.csharp",
+    "editor.formatOnType": true
+  }
+}

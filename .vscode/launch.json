@@ -1,0 +1,25 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Vintage Story: Cliente",
+      "type": "coreclr",
+      "request": "launch",
+      "preLaunchTask": "build",
+      "program": "${env:APPDATA}/Vintagestory/Vintagestory.dll",
+      "args": ["--tracelog", "--addModPath", "${workspaceFolder}/ClaimStore/bin/Debug/Mods"],
+      "cwd": "${env:APPDATA}/Vintagestory",
+      "console": "internalConsole"
+    },
+    {
+      "name": "Vintage Story: Servidor",
+      "type": "coreclr",
+      "request": "launch",
+      "preLaunchTask": "build",
+      "program": "${env:APPDATA}/Vintagestory/VintagestoryServer.dll",
+      "args": ["--tracelog", "--addModPath", "${workspaceFolder}/ClaimStore/bin/Debug/Mods"],
+      "cwd": "${env:APPDATA}/Vintagestory",
+      "console": "integratedTerminal"
+    }
+  ]
+}
